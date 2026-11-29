@@ -1,0 +1,24 @@
+{
+  "eligible": 5,
+  "excluded": [],
+  "configs": {
+    "A": {
+      "flagged": 3,
+      "successes": 2,
+      "prep_requests": 45,
+      "colors_learned": 212
+    },
+    "B": {
+      "flagged": 3,
+      "successes": 2,
+      "prep_requests": 47,
+      "colors_learned": 212
+    },
+    "C": {
+      "flagged": 3,
+      "successes": 3,
+      "prep_requests": 100,
+      "colors_learned": 179
+    }
+  }
+}
