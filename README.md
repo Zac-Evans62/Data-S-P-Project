@@ -112,24 +112,55 @@ python scripts/repetition_analysis.py --set evaluation
 | `quality_checks/` | Blind review packets and `reviews.csv` |
 | `results/` | Split report, every calibration and evaluation run, repetition analysis, common-word colors |
 | `report/` | Report outline and threat model |
-| `tests/` | Unit tests: word rules and scoring (18), service controls (19), attack-code boundary (3) |
+| `tests/` | Unit tests: word rules and scoring (18), service controls (19), attack-code boundary (3), Attack 3 logic against a stand-in service (7) |
 | `service/` | Milestone 2 detection service: authentication, roles, logging, rate limit, response modes ([design](service/README.md)) |
 | `client/` | The only interface query-access attack code may use |
 | `experiments/driver.py` | Experiment driver: sets up and resets runs, simulated clock, hidden scores |
 | `attacks/` | Attack code, split into `query/` and `key/` by access level ([rules and eligibility](attacks/README.md)) |
+| `attacks/query/forgery.py`, `attacks/query/thesaurus.tsv` | Attack 3 (forgery with detector queries) and its replacement-word list, built from WordNet and independent of the key |
+| `experiments/attack3.py` | Attack 3 driver: the three service configurations, eligibility, runs, review sheets and report |
+| `scripts/build_thesaurus.py` | Rebuilds `thesaurus.tsv` from Princeton WordNet 3.0 |
 | `config/attack_budgets.json` | Attack budgets, fixed before any attack |
 | `results/milestone2/` | One folder per Milestone 2 run: service state and log, credentials, results |
 
 ## Milestone 2: detection service
 
 ```bash
-python -m unittest -v              # all 40 tests, including every service control
+python -m unittest -v              # all tests, including every service control
 python scripts/demo_controls.py    # writes results/milestone2/controls_demo/controls_demo.md
 python -m service.admin init       # local service for manual use (service_state/, credentials/; not committed)
 python scripts/client.py detect passage.txt --account submitter1
 ```
 
 See [service/README.md](service/README.md) for requests, controls and the security boundary.
+
+## Milestone 2: attacks
+
+Rules, budgets and eligible passages for all three attacks are in [attacks/README.md](attacks/README.md). Attack 1 (removal with detector queries) is `experiments/attack1.py`; Attack 2 (forgery with the key) is `attacks/key/forge.py`. Attack 3 is an attacker with query access only (no key) tries to make the 5 forgery-selected unmarked originals flagged. The attack code (`attacks/query/forgery.py`) receives only a service client and `wait()`; the driver (`experiments/attack3.py`) sets up runs, resets service state, advances simulated time and computes hidden scores for analysis.
+
+```bash
+python -m experiments.attack3 setup      # once: runs for configurations A, B, C + eligibility of the 5 originals
+python -m experiments.attack3 run A      # then B, then C: resets service state and learned colors, runs the attack
+python -m experiments.attack3 packets    # blind review sheets for outputs the service flagged
+python -m experiments.attack3 report     # summary.md, attempts.csv, totals.json
+python -m experiments.attack3 status
+```
+
+| Configuration | Response the attacker sees | Rate limit |
+|---|---|---|
+| A | green fraction and decision | off |
+| B | green fraction and decision | on |
+| C | decision only | on (same allowance as B) |
+
+How the attack works:
+
+1. **Color disclosure.** A single word repeated 100 times scores exactly 0 or 1, or is flagged or not in decision-only mode, so its color is revealed for any threshold with 0 <= threshold < 1. Hiding scores does not stop this, and a minimum text length does not either, since repetition reaches any length.
+2. **Learning colors** (a separate preparation budget, shared by the 5 passages). Decision-only mode reveals one color per request. Score mode reveals five per request: five words are repeated 4, 8, 16, 32 and 64 times in one text, and the number of green words, read as a binary number from the score, shows which are green.
+3. **Editing** (the per-passage budget). Words the attacker knows are red are replaced by synonyms it knows are green, three swaps at a time, and the service is asked after each batch until the text is flagged or the budget ends.
+
+Replacement words come from `attacks/query/thesaurus.tsv` (Princeton WordNet 3.0, built by `scripts/build_thesaurus.py`). The attack does not use `data/synonyms.tsv`, because that list was built with the key during watermarking. Regular plurals and -ed / -ing forms are inflected from the base word; irregular forms are left alone.
+
+Every flagged output needs a blind quality check against the original (`results/milestone2/attack3/reviews.csv`, one row per output); an output counts as a success only if it is flagged and both answers are yes. The reviewers' first, independent answers are kept in `reviews_both.csv` next to it. Results are in `results/milestone2/attack3/` (summary) and `results/milestone2/attack3_config_<A|B|C>/` (each run: service state and log, learned-color record, outputs).
 
 ## Frozen settings
 
@@ -181,13 +212,14 @@ One random 32-byte key, generated once with `scripts/generate_key.py` and never 
 ## Known limitations
 
 - Detection is statistical. Measured false-positive rate is 7.3% on book passages, much higher than a coin-flip model predicts (about 0.07% at 150 words), because common words push unmarked text above 0.50 under this key.
+- Attack 3 replaces words automatically from a general thesaurus, without checking grammar or sense, so its flagged outputs read badly in places (for example "hitherto again" for "yet again"). Flagged forgeries and usable forgeries are reported separately.
 - Word-level watermarks do not survive paraphrase, and the word rules leave look-alike letters and some invisible characters untouched (see the threat model).
 
 ## Contribution statement
 
-<!-- Draft from the commit history; confirm each line with its owner and add real commit links: https://github.com/<org>/<repo>/commit/<sha> -->
+<!-- Draft from the commit history; confirm each line with its owner and add real commit links for the Milestone 2 work: https://github.com/Zac-Evans62/Data-S-P-Project/commit/<sha> -->
 
 | Member | Contributions | Key commits |
 |---|---|---|
-| Billy Vincini | Compiled the 15-book source list (`sources.csv`); blind reviews of the calibration outputs; edited 5 of the 10 evaluation passages; wrote the threat model (`report/threat_model.md`) and report Section 6 |  [`cff45df`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/cff45df), [`e8fff16`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/e8fff16), [`d136d4e`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/d136d4e), [`2d3032c`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/2d3032c) |
-| Zachary Evans | Repository scaffold and detector; passage collection, junk removal and split; calibration practice watermarking and threshold choice; froze settings; edited 5 of the 10 evaluation passages; blind reviews of evaluation outputs; ran the evaluation | [`34ab017`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/34ab017), [`110e6db`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/110e6db), [`0ba15ab`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/0ba15ab), [`673e138`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/673e138), [`8612100`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/8612100), [`0400b0f`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/0400b0f), [`cc09f02`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/cc09f02) |
+| Billy Vincini | Compiled the 15-book source list (`sources.csv`); blind reviews of the calibration outputs; edited 5 of the 10 evaluation passages; wrote the threat model (`report/threat_model.md`) and report Section 6; Milestone 2: blind reviews of Attack 1 and Attack 3 outputs, Attack 3 code and runs <!-- confirm who ran Attack 3 and add Attack 2 reviews if done --> and the policy memo |  [`cff45df`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/cff45df), [`e8fff16`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/e8fff16), [`d136d4e`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/d136d4e), [`2d3032c`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/2d3032c), [`f480f66`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/f480f66) |
+| Zachary Evans | Repository scaffold and detector; passage collection, junk removal and split; calibration practice watermarking and threshold choice; froze settings; edited 5 of the 10 evaluation passages; blind reviews of evaluation outputs; ran the evaluation; Milestone 2: detection service, experiment driver, Attacks 1 and 2 <!-- confirm with Zac --> | [`34ab017`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/34ab017), [`110e6db`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/110e6db), [`0ba15ab`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/0ba15ab), [`673e138`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/673e138), [`8612100`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/8612100), [`0400b0f`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/0400b0f), [`cc09f02`](https://github.com/Zac-Evans62/Data-S-P-Project/commit/cc09f02) |
